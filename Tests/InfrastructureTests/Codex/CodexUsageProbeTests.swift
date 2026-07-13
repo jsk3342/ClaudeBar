@@ -210,6 +210,36 @@ struct CodexRateLimitsToSnapshotMappingTests {
     }
 
     @Test
+    func `classifies 7-day window as weekly even when delivered in primary slot`() throws {
+        // Codex 2026-07 change: a single 7-day window arrives in the primary slot with secondary null.
+        // Duration (10080 min) must win over slot position so it lands in the weekly quota, not session.
+        let response = CodexRateLimitsResponse(
+            primary: CodexRateLimitWindow(usedPercent: 1, resetDescription: "Resets in 6d", windowDurationMins: 10080),
+            secondary: nil
+        )
+
+        let snapshot = try CodexUsageProbe.mapRateLimitsToSnapshot(response)
+
+        #expect(snapshot.quotas.count == 1)
+        #expect(snapshot.weeklyQuota?.percentRemaining == 99)
+        #expect(snapshot.sessionQuota == nil)
+    }
+
+    @Test
+    func `classifies short window as session by duration`() throws {
+        let response = CodexRateLimitsResponse(
+            primary: CodexRateLimitWindow(usedPercent: 40, resetDescription: nil, windowDurationMins: 300),
+            secondary: nil
+        )
+
+        let snapshot = try CodexUsageProbe.mapRateLimitsToSnapshot(response)
+
+        #expect(snapshot.quotas.count == 1)
+        #expect(snapshot.sessionQuota?.percentRemaining == 60)
+        #expect(snapshot.weeklyQuota == nil)
+    }
+
+    @Test
     func `throws when no rate limits found`() throws {
         let response = CodexRateLimitsResponse(primary: nil, secondary: nil)
 

@@ -218,12 +218,20 @@ public final class DefaultCodexRPCClient: CodexRPCClient, @unchecked Sendable {
         }
 
         var resetDescription: String?
+        var resetDate: Date?
         if let resetsAt = dict["resetsAt"] as? Int {
-            let date = Date(timeIntervalSince1970: TimeInterval(resetsAt))
-            resetDescription = formatResetTime(date)
+            resetDate = Date(timeIntervalSince1970: TimeInterval(resetsAt))
+            resetDescription = resetDate.map(formatResetTime)
         }
 
-        return CodexRateLimitWindow(usedPercent: usedPercent, resetDescription: resetDescription)
+        let windowDurationMins = (dict["windowDurationMins"] as? NSNumber)?.intValue
+
+        return CodexRateLimitWindow(
+            usedPercent: usedPercent,
+            resetDescription: resetDescription,
+            resetsAt: resetDate,
+            windowDurationMins: windowDurationMins
+        )
     }
 
     internal func formatResetTime(_ date: Date) -> String {

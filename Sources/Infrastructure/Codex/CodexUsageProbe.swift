@@ -32,10 +32,16 @@ public struct CodexRateLimitsResponse: Sendable, Equatable {
 public struct CodexRateLimitWindow: Sendable, Equatable {
     public let usedPercent: Double
     public let resetDescription: String?
+    public let resetsAt: Date?
+    /// Length of this rolling window in minutes, as reported by Codex (e.g. 300 = 5h, 10080 = 7d).
+    /// Used to classify the window into a session/weekly quota by duration rather than by slot position.
+    public let windowDurationMins: Int?
 
-    public init(usedPercent: Double, resetDescription: String?) {
+    public init(usedPercent: Double, resetDescription: String?, resetsAt: Date? = nil, windowDurationMins: Int? = nil) {
         self.usedPercent = usedPercent
         self.resetDescription = resetDescription
+        self.resetsAt = resetsAt
+        self.windowDurationMins = windowDurationMins
     }
 }
 
@@ -70,21 +76,11 @@ public struct CodexUsageProbe: UsageProbe {
         var quotas: [UsageQuota] = []
 
         if let primary = limits.primary {
-            quotas.append(UsageQuota(
-                percentRemaining: max(0, 100 - primary.usedPercent),
-                quotaType: .session,
-                providerId: "codex",
-                resetText: primary.resetDescription
-            ))
+            quotas.append(makeQuota(from: primary, fallbackType: .session))
         }
 
         if let secondary = limits.secondary {
-            quotas.append(UsageQuota(
-                percentRemaining: max(0, 100 - secondary.usedPercent),
-                quotaType: .weekly,
-                providerId: "codex",
-                resetText: secondary.resetDescription
-            ))
+            quotas.append(makeQuota(from: secondary, fallbackType: .weekly))
         }
 
         guard !quotas.isEmpty else {
@@ -96,6 +92,30 @@ public struct CodexUsageProbe: UsageProbe {
             providerId: "codex",
             quotas: quotas,
             capturedAt: Date()
+        )
+    }
+
+    /// Classifies a rate limit window into a session/weekly quota.
+    ///
+    /// Prefers the window's own reported duration (`windowDurationMins`): a short rolling window
+    /// (< 24h, e.g. the 5h limit) is a session quota, a multi-day window (e.g. the 7d limit) is weekly.
+    /// This keeps mapping correct regardless of which slot (primary/secondary) Codex delivers each window in —
+    /// as of 2026-07 Codex may send a single 7-day window in the `primary` slot with `secondary` null.
+    /// Falls back to the historical slot convention when duration is absent (e.g. TTY-parsed windows).
+    private static func makeQuota(from window: CodexRateLimitWindow, fallbackType: QuotaType) -> UsageQuota {
+        let quotaType: QuotaType
+        if let mins = window.windowDurationMins {
+            quotaType = mins >= 24 * 60 ? .weekly : .session
+        } else {
+            quotaType = fallbackType
+        }
+
+        return UsageQuota(
+            percentRemaining: max(0, 100 - window.usedPercent),
+            quotaType: quotaType,
+            providerId: "codex",
+            resetsAt: window.resetsAt,
+            resetText: window.resetDescription
         )
     }
 
@@ -200,4 +220,3 @@ public struct CodexUsageProbe: UsageProbe {
         return nil
     }
 }
-
